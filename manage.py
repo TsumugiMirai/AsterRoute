@@ -1,0 +1,111 @@
+"""Local installer for Clash Verge Rev on Windows."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent
+BASE = Path(os.environ['APPDATA']) / 'io.github.clash-verge-rev.clash-verge-rev'
+MARK = '// AsterRoute v1\n'
+
+
+def read_yaml(path):
+    return yaml.safe_load(path.read_text(encoding='utf-8-sig'))
+
+
+def current():
+    profiles = read_yaml(BASE / 'profiles.yaml')
+    item = next(i for i in profiles['items'] if i['uid'] == profiles['current'])
+    uid = item['option']['script']
+    if not re.fullmatch(r's[a-zA-Z0-9]+', uid):
+        sys.exit('Expected a subscription-specific script.')
+    return BASE / 'profiles' / (uid + '.js')
+
+
+def render(source, pin):
+    if not re.search(r'function\s+main\s*\(', source):
+        sys.exit('Unsupported subscription script.')
+    # Keep the previous main isolated from the new functions.
+    route = (ROOT / 'route.js').read_text(encoding='utf8')
+    return (MARK + 'function main(config, name) {\n'
+            '  const prior = (function() {\n' + source + '\nreturn main;\n})();\n'
+            '  return asterRoute(prior(config, name), ' + json.dumps(pin) + ');\n}\n'
+            + route[route.index('function asterRoute('):])
+
+
+def replace(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+        out.write(data)
+    os.replace(out.name, path)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('action', choices=['check', 'install', 'restore', 'status'])
+    parser.add_argument('--node')
+    args = parser.parse_args()
+    path = current()
+    backup = path.with_suffix('.aster.bak')
+    raw = path.read_bytes()
+    source = raw.decode('utf-8-sig').replace('\r\n', '\n')
+    installed = source.startswith(MARK)
+    if args.action == 'restore':
+        if not installed or not backup.exists():
+            sys.exit('No active installation with backup.')
+        if path.read_bytes() != raw:
+            sys.exit('Script changed. Retry.')
+        replace(path, backup.read_bytes())
+        print('Restored. Reload subscription in Verge.')
+        return
+    config = read_yaml(BASE / 'clash-verge.yaml')
+    groups = {g['name']: g for g in config['proxy-groups']}
+    if args.action == 'status':
+        print('Installed:', installed, 'mode:', config.get('mode'), 'port:', config.get('mixed-port'))
+        for key in ['Aster Claude', 'Aster ChatGPT', 'Aster Gemini']:
+            print(key, groups.get(key, {}).get('proxies', [])[:1] if key == 'Aster Claude'
+                  else len(groups.get(key, {}).get('proxies', [])))
+        return
+    if installed:
+        if args.action == 'install':
+            sys.exit('Already installed. Restore before changing pin.')
+        source = backup.read_text(encoding='utf-8-sig')
+    options = groups.get('Claude', {}).get('proxies', [])
+    pin = args.node or (options[0] if options else '')
+    if not pin or (options and pin not in options):
+        sys.exit('Specify an available node using --node.')
+    data = render(source, pin)
+    node = next((p for p in config['proxies'] if p['name'] == pin), None)
+    if not node:
+        sys.exit('Node unavailable.')
+    # Test only with synthetic addresses. Never execute the previous script in Node.
+    sample = {'proxies': [dict(name=pin, type=node['type'], server='127.0.0.1', port=1)],
+              'proxy-groups': [{'name':'Claude','type':'select','proxies':[pin]}],
+              'rules':['MATCH,DIRECT']}
+    if node.get('dialer-proxy'):
+        sys.exit('Chained node unsupported.')
+    code = """const fs=require('fs'),vm=require('vm');
+    const [source,sample,pin]=JSON.parse(fs.readFileSync(0,'utf8'));
+    new vm.Script(source);
+    const route=vm.runInNewContext(fs.readFileSync('route.js','utf8')+'\\nasterRoute');
+    const result=route(sample,pin);
+    if(result['proxy-groups'][1].proxies[0]!==pin) throw Error('Node not eligible');
+    """
+    subprocess.run(['node','-e',code], input=json.dumps([data,sample,pin]).encode(), cwd=ROOT, check=True)
+    print('Script syntax OK. Claude pin:', pin)
+    if args.action == 'install':
+        if current() != path or path.read_bytes() != raw:
+            sys.exit('Subscription changed. Retry.')
+        with backup.open('xb') as out:
+            out.write(raw)
+        replace(path, data.encode('utf8'))
+        print('Installed. Reload the subscription in Verge and run status.')
+
+
+if __name__ == '__main__':
+    main()

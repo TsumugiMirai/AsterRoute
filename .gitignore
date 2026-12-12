@@ -1,0 +1,7 @@
+*.yaml
+*.yml
+*.bak
+*.local.*
+__pycache__/
+.env
+*.log
