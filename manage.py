@@ -46,9 +46,13 @@ def replace(path, data):
 
 
 def main():
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(errors='backslashreplace')
     parser = argparse.ArgumentParser()
     parser.add_argument('action', choices=['check', 'install', 'restore', 'status'])
-    parser.add_argument('--node')
+    choice = parser.add_mutually_exclusive_group()
+    choice.add_argument('--node')
+    choice.add_argument('--pick', action='store_true')
     args = parser.parse_args()
     path = current()
     backup = path.with_suffix('.aster.bak')
@@ -67,17 +71,32 @@ def main():
     groups = {g['name']: g for g in config['proxy-groups']}
     if args.action == 'status':
         print('Installed:', installed, 'mode:', config.get('mode'), 'port:', config.get('mixed-port'))
-        for key in ['Aster Claude', 'Aster ChatGPT', 'Aster Gemini']:
+        for key in ['Aster Claude', 'AsterRoute AI']:
             print(key, groups.get(key, {}).get('proxies', [])[:1] if key == 'Aster Claude'
                   else len(groups.get(key, {}).get('proxies', [])))
         return
     if installed:
-        if args.action == 'install':
-            sys.exit('Already installed. Restore before changing pin.')
+        if not backup.exists():
+            sys.exit('Original backup missing. No changes made.')
         source = backup.read_text(encoding='utf-8-sig')
-    options = groups.get('Claude', {}).get('proxies', [])
-    pin = args.node or (options[0] if options else '')
-    if not pin or (options and pin not in options):
+        match = re.search(r'return asterRoute\(prior\(config, name\), (".*")\);', raw.decode('utf8'))
+        if not match or raw != render(source, json.loads(match[1])).encode('utf8'):
+            sys.exit('Installed script differs from this version. Review and restore before upgrading.')
+    candidates = {p['name']: p for p in config['proxies'] if not p.get('dialer-proxy')}
+    options = [n for n in groups.get('Claude', {}).get('proxies', list(candidates)) if n in candidates]
+    if not options:
+        sys.exit('No eligible Claude nodes.')
+    pin = args.node
+    if args.pick or (args.action == 'install' and pin is None):
+        for index, name in enumerate(options, 1):
+            print(f'[{index}] {name}')
+        number = input('Claude node number (Enter to cancel): ').strip()
+        if number not in map(str, range(1, len(options)+1)):
+            sys.exit('Cancelled. No changes made.')
+        pin = options[int(number)-1]
+    elif pin is None:
+        pin = json.loads(match[1]) if installed else options[0]
+    if pin not in options:
         sys.exit('Specify an available node using --node.')
     data = render(source, pin)
     node = next((p for p in config['proxies'] if p['name'] == pin), None)
@@ -101,8 +120,16 @@ def main():
     if args.action == 'install':
         if current() != path or path.read_bytes() != raw:
             sys.exit('Subscription changed. Retry.')
-        with backup.open('xb') as out:
-            out.write(raw)
+        if not installed:
+            if backup.exists():
+                if backup.read_bytes() != raw:
+                    sys.exit('Different backup exists. Review it before installing.')
+            else:
+                try:
+                    with backup.open('xb') as out:
+                        out.write(raw)
+                except PermissionError:
+                    sys.exit('Cannot write subscription backup. Run Install.cmd locally.')
         replace(path, data.encode('utf8'))
         print('Installed. Reload the subscription in Verge and run status.')
 

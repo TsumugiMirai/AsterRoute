@@ -17,15 +17,17 @@ function asterRoute(config, pin) {
   const normal = selected ? [pin].concat(nodes.filter(n => n !== pin)) : nodes;
   function group(name, list, blockUDP) {
     if ((config.proxies || []).some(p => p.name === name)) return "REJECT";
-    const entry = {name, type:"select", proxies:list.length ? list : ["REJECT"], "disable-udp":blockUDP};
+    const entry = {name, type:"select", proxies:list.length ? list : ["REJECT"],
+      hidden:blockUDP, "disable-udp":blockUDP};
     const index = groups.findIndex(g => g.name === name);
     if (index === -1) groups.push(entry);
     else groups[index] = entry;
     return name;
   }
+  // The original group may still be referenced by subscription DNS settings.
+  if (original) original.hidden = true;
   const claude = group("Aster Claude", [strict], true);
-  const gpt = group("Aster ChatGPT", normal.slice(), false);
-  const gemini = group("Aster Gemini", normal.slice(), false);
+  const ai = group("AsterRoute AI", normal, false);
   const rules = [];
   function add(target, conditions) {
     for (const condition of conditions) {
@@ -48,11 +50,11 @@ function asterRoute(config, pin) {
       rules.push(match[1] + "," + claude + (match[2] || ""));
     }
   }
-  add(gpt, domains("openai.com chatgpt.com oaistatic.com oaiusercontent.com chatgpt.live openaiapi-site.azureedge.net"));
-  add(gemini, domains("gemini.google.com aistudio.google.com ai.google.dev generativelanguage.googleapis.com proactivebackend-pa.googleapis.com cloudcode-pa.googleapis.com daily-cloudcode-pa.googleapis.com antigravity.google antigravity.googleapis.com bard.google.com alkalimakersuite-pa.clients6.google.com"));
-  add(gpt, ["PROCESS-NAME,ChatGPT.exe","PROCESS-NAME,codex.exe",
+  add(ai, domains("openai.com chatgpt.com oaistatic.com oaiusercontent.com chatgpt.live openaiapi-site.azureedge.net"));
+  add(ai, domains("gemini.google.com aistudio.google.com ai.google.dev generativelanguage.googleapis.com proactivebackend-pa.googleapis.com cloudcode-pa.googleapis.com daily-cloudcode-pa.googleapis.com antigravity.google antigravity.googleapis.com bard.google.com alkalimakersuite-pa.clients6.google.com"));
+  add(ai, ["PROCESS-NAME,ChatGPT.exe","PROCESS-NAME,codex.exe",
     "PROCESS-PATH-WILDCARD,C:\\Program Files\\WindowsApps\\OpenAI.Codex_*__2p2nqsd0c76g0\\*"]);
-  add(gemini, ["PROCESS-NAME,Gemini.exe","PROCESS-NAME,Antigravity.exe","PROCESS-NAME,language_server_windows_x64.exe"]);
+  add(ai, ["PROCESS-NAME,Gemini.exe","PROCESS-NAME,Antigravity.exe","PROCESS-NAME,language_server_windows_x64.exe"]);
   config["find-process-mode"] = "always";
   config.rules = Array.from(new Set(rules.concat(config.rules || [])));
   return config;

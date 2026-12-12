@@ -1,14 +1,14 @@
 # AsterRoute
 
-Windows 上的 Clash Verge Rev 订阅脚本扩展。保留原订阅脚本，在已有规则前加入三个独立策略组。仅处理进入 Mihomo 的流量。
+Windows 上的 Clash Verge Rev 订阅脚本扩展。ChatGPT 和 Gemini 共用一个可见的 `AsterRoute AI` 组。Claude 单独固定到安装时选定的节点。仅处理进入 Mihomo 的流量。
 
 ## 安装与回滚
 
 需要 Python 3.10+、PyYAML（python -m pip install PyYAML）、Node.js 18+。适用已配置独立脚本和内联节点的订阅。请先关闭 AI 应用，避免切换过程中使用旧连接。
 
-1. 在项目目录运行 `python manage.py check` 查看默认节点。默认取当前 Claude 组列表第一项，不读取实时选择。
-2. 双击 Install.cmd，或运行 `python manage.py install --node "完整节点名"`。程序将原脚本备份到同目录 .aster.bak，再替换该订阅的脚本。不要单独粘贴 route.js，未设置固定节点时会拒绝 Claude。
-3. 在 Verge 重新应用当前订阅或完全退出并重启 Verge。保持系统代理打开、规则模式、TUN 关闭。执行 `python manage.py status`，检查三个 Aster 组均已加载，Claude 组显示预期节点。
+1. 双击 Install.cmd，在当前 Claude 组的节点列表里输入编号，按回车确认。留空回车取消。也可以运行 `python manage.py install --node "完整节点名"`。只想检查可用 `python manage.py check --pick`。
+2. 首次安装会在订阅脚本旁备份原文件为 .aster.bak。以后换固定节点时再次运行 Install.cmd，原始备份保持不变。若安装的是旧版，请先核对手动改动，再用 Restore.cmd 恢复并重载订阅后安装。
+3. 在 Verge 重新应用当前订阅或完全退出并重启 Verge。保持系统代理打开、规则模式、TUN 关闭。执行 `python manage.py status`，检查 Installed 为 True、Aster Claude 显示预期节点、AsterRoute AI 的候选数大于零。这里读取的是生成的配置文件。
 4. 重新打开各客户端，在 Verge 的「连接」中核对域名和策略链。用 ClaudeCode.cmd 启动 npm 版 Claude Code，它只为本次进程设置代理变量，并在系统代理关闭或本地端口不可用时停止。端口可用不代表策略已加载。
 5. 回滚时在同一订阅下双击 Restore.cmd，再重新应用订阅。恢复会覆盖安装后对该脚本的手动修改，若有修改请先另存。切换订阅不会自动安装。
 
@@ -17,8 +17,9 @@ Windows 上的 Clash Verge Rev 订阅脚本扩展。保留原订阅脚本，在�
 | 策略组 | 匹配范围 | 默认行为 |
 | --- | --- | --- |
 | Aster Claude | Claude 桌面进程、服务域名、原 Claude 组的 IP 段规则 | 仅一个节点，节点缺失则 REJECT，拦截匹配到的 UDP |
-| Aster ChatGPT | OpenAI 桌面包、Codex 进程、服务和文件域名 | 可单独选择代理 |
-| Aster Gemini | Gemini 网页、API 和 Antigravity 进程 | 可单独选择代理 |
+| AsterRoute AI | ChatGPT、Codex、Gemini、Antigravity 和相关域名 | 共用一个选择，固定节点可用时排在首位，客户端可能记忆上次选择 |
+
+原 Claude 组和 Aster Claude 组都标记为隐藏。原组保留给订阅中的 DNS 等引用，可能沿用独立的节点选择。切换 AsterRoute AI 不会修改 Claude 的固定节点。
 
 保留原脚本对 DNS、IPv6、节点和其他业务的设置。进程匹配会包含相应应用的其他请求。共享登录页、浏览器扩展、使用 node.exe 的其他工具和外部 MCP 服务可能走原订阅规则。不会把整个 Google、Cloudflare 或所有 Node 进程强制切到同一组。
 
