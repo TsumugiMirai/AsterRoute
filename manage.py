@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import tempfile
+import uuid
 
 import yaml
 
@@ -33,16 +33,24 @@ def render(source, pin):
         sys.exit('Unsupported subscription script.')
     # Keep the previous main isolated from the new functions.
     route = (ROOT / 'route.js').read_text(encoding='utf8')
+    route = route[route.index('function asterRoute('):]
+    if isinstance(pin, list):
+        route = ((ROOT / 'follow.js').read_text(encoding='utf8') + '\n'
+                 + route.replace('function asterRoute(', 'function fixedRoute(', 1))
     return (MARK + 'function main(config, name) {\n'
             '  const prior = (function() {\n' + source + '\nreturn main;\n})();\n'
             '  return asterRoute(prior(config, name), ' + json.dumps(pin) + ');\n}\n'
-            + route[route.index('function asterRoute('):])
+            + route)
 
 
 def replace(path, data):
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+    tmp = path.with_name(uuid.uuid4().hex + '.tmp')
+    with tmp.open('xb') as out:
         out.write(data)
-    os.replace(out.name, path)
+    try:
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def main():
@@ -53,6 +61,7 @@ def main():
     choice = parser.add_mutually_exclusive_group()
     choice.add_argument('--node')
     choice.add_argument('--pick', action='store_true')
+    choice.add_argument('--follow', action='store_true')
     args = parser.parse_args()
     path = current()
     backup = path.with_suffix('.aster.bak')
@@ -72,14 +81,14 @@ def main():
     if args.action == 'status':
         print('Installed:', installed, 'mode:', config.get('mode'), 'port:', config.get('mixed-port'))
         for key in ['Aster Claude', 'AsterRoute AI']:
-            print(key, groups.get(key, {}).get('proxies', [])[:1] if key == 'Aster Claude'
+            print(key, 'candidates:', groups.get(key, {}).get('proxies', []) if key == 'Aster Claude'
                   else len(groups.get(key, {}).get('proxies', [])))
         return
     if installed:
         if not backup.exists():
             sys.exit('Original backup missing. No changes made.')
         source = backup.read_text(encoding='utf-8-sig')
-        match = re.search(r'return asterRoute\(prior\(config, name\), (".*")\);', raw.decode('utf8'))
+        match = re.search(r'return asterRoute\(prior\(config, name\), (.+)\);', raw.decode('utf8'))
         if not match or raw != render(source, json.loads(match[1])).encode('utf8'):
             sys.exit('Installed script differs from this version. Review and restore before upgrading.')
     candidates = {p['name']: p for p in config['proxies'] if not p.get('dialer-proxy')}
@@ -87,7 +96,15 @@ def main():
     if not options:
         sys.exit('No eligible Claude nodes.')
     pin = args.node
-    if args.pick or (args.action == 'install' and pin is None):
+    if args.follow:
+        local = ROOT/'nodes.local.json'
+        if not local.exists():
+            sys.exit('Create nodes.local.json first. See README.md.')
+        pin = json.loads(local.read_text(encoding='utf-8-sig'))
+        if (not isinstance(pin, list) or len(pin)!=4 or not all(n in options for n in pin)
+                or len(set(pin))!=4 or 'Claude' not in groups):
+            sys.exit('Expected four distinct local Claude nodes. No changes made.')
+    elif args.pick or (args.action == 'install' and pin is None):
         for index, name in enumerate(options, 1):
             print(f'[{index}] {name}')
         number = input('Claude node number (Enter to cancel): ').strip()
@@ -96,9 +113,11 @@ def main():
         pin = options[int(number)-1]
     elif pin is None:
         pin = json.loads(match[1]) if installed else options[0]
+    data = render(source, pin)
+    if isinstance(pin, list):
+        pin = pin[0]
     if pin not in options:
         sys.exit('Specify an available node using --node.')
-    data = render(source, pin)
     node = next((p for p in config['proxies'] if p['name'] == pin), None)
     if not node:
         sys.exit('Node unavailable.')
@@ -116,7 +135,7 @@ def main():
     if(result['proxy-groups'][1].proxies[0]!==pin) throw Error('Node not eligible');
     """
     subprocess.run(['node','-e',code], input=json.dumps([data,sample,pin]).encode(), cwd=ROOT, check=True)
-    print('Script syntax OK. Claude pin:', pin)
+    print('Script syntax OK. Claude default:', pin)
     if args.action == 'install':
         if current() != path or path.read_bytes() != raw:
             sys.exit('Subscription changed. Retry.')
@@ -130,6 +149,9 @@ def main():
                         out.write(raw)
                 except PermissionError:
                     sys.exit('Cannot write subscription backup. Run Install.cmd locally.')
+        if data.encode('utf8') == raw:
+            print('Already installed.')
+            return
         replace(path, data.encode('utf8'))
         print('Installed. Reload the subscription in Verge and run status.')
 

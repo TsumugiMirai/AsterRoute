@@ -7,6 +7,8 @@ import sys
 import manage as m
 
 source = m.current().read_bytes()
+if source.startswith(m.MARK.encode()):
+    source = m.current().with_suffix('.aster.bak').read_bytes()
 pin = next(g for g in m.read_yaml(m.BASE/'clash-verge.yaml')['proxy-groups'] if g['name']=='Claude')['proxies'][0]
 core = sys.argv[1]
 with tempfile.TemporaryDirectory(dir='.') as t:
